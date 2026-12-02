@@ -1,3 +1,5 @@
+import { api } from './api'
+
 export interface Crop {
   id: string
   name: string
@@ -6,31 +8,77 @@ export interface Crop {
   location: string
   quantity: number
   farmer: string
+  farmerId?: string
+  availableAt?: string
   image: string
   description: string
+  farmerProfile?: { id: string; name: string; location: string | null; bio: string | null; businessName: string | null; avatarData: string | null; createdAt: string }
 }
 
-const crops: Crop[] = [
-  { id: 'mango', name: 'Mango', price: 3, unit: 'kg', location: 'Phnom Penh, Cambodia', quantity: 20, farmer: 'John', image: 'https://images.unsplash.com/photo-1553279768-865429fa0078?auto=format&fit=crop&w=1000&q=85', description: 'Sweet, sun-ripened mangoes harvested at peak freshness.' },
-  { id: 'kiwi', name: 'Kiwi', price: 5, unit: 'kg', location: 'Kampong Cham, Cambodia', quantity: 14, farmer: 'Sophea', image: 'https://images.unsplash.com/photo-1585059895524-72359e06133a?auto=format&fit=crop&w=1000&q=85', description: 'Fresh green kiwi with a bright, tangy flavor.' },
-  { id: 'avocado', name: 'Avocado', price: 4, unit: 'kg', location: 'Kandal, Cambodia', quantity: 32, farmer: 'Dara', image: 'https://images.unsplash.com/photo-1523049673857-eb18f1d7b578?auto=format&fit=crop&w=1000&q=85', description: 'Creamy avocados grown with care on a family farm.' },
-]
+interface ApiListing {
+  id: string
+  cropName: string
+  quantity: number | string
+  unit: string
+  pricePerUnit: number | string
+  location: string
+  farmerId: string
+  availableAt: string
+  imageData?: string | null
+  farmer?: { id: string; name: string; location: string | null; bio: string | null; businessName: string | null; avatarData: string | null; createdAt: string }
+}
 
-const delay = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
+function toCrop(listing: ApiListing): Crop {
+  const farmer = listing.farmer?.name ?? 'Local farmer'
+  const imageByCrop: Record<string, string> = {
+    mango: '/images/mango.jpg',
+    avocado: '/images/avocado.jpg',
+    kiwi: '/images/kiwi.jpg',
+  }
+  return {
+    id: listing.id,
+    name: listing.cropName,
+    price: Number(listing.pricePerUnit),
+    unit: listing.unit,
+    location: listing.location,
+    quantity: Number(listing.quantity),
+    farmer,
+    farmerProfile: listing.farmer,
+    farmerId: listing.farmerId,
+    availableAt: listing.availableAt,
+    image: listing.imageData || imageByCrop[listing.cropName.trim().toLowerCase()] || '/images/fruit-plate.jpg',
+    description: `${listing.cropName} grown by ${farmer} in ${listing.location}.`,
+  }
+}
 
 export const cropService = {
   async list(): Promise<Crop[]> {
-    await delay(350)
-    return [...crops]
+    const { data } = await api.get<ApiListing[]>('/listings')
+    return data.map(toCrop)
   },
   async get(id: string): Promise<Crop | undefined> {
-    await delay(250)
-    return crops.find((crop) => crop.id === id)
+    try {
+      const { data } = await api.get<ApiListing>(`/listings/${id}`)
+      return toCrop(data)
+    } catch (cause) {
+      if (cause instanceof Error && cause.message === 'Listing not found') return undefined
+      throw cause
+    }
   },
-  async submit(input: Pick<Crop, 'name' | 'price' | 'quantity' | 'location' | 'farmer'>): Promise<Crop> {
-    await delay(350)
-    const crop: Crop = { ...input, id: `${input.name.toLowerCase().replace(/\s+/g, '-')}-${Date.now()}`, unit: 'kg', image: 'https://images.unsplash.com/photo-1542838132-92c53300491e?auto=format&fit=crop&w=1000&q=85', description: `${input.name} freshly listed by ${input.farmer}.` }
-    crops.unshift(crop)
-    return crop
+  async submit(input: { name: string; price: number; quantity: number; location: string; unit: string; availableAt: string; imageData: string }): Promise<Crop> {
+    const { data } = await api.post<ApiListing>('/listings', {
+      cropName: input.name,
+      quantity: input.quantity,
+      unit: input.unit,
+      pricePerUnit: input.price,
+      location: input.location,
+      availableAt: input.availableAt,
+      imageData: input.imageData,
+    })
+    return toCrop(data)
+  },
+  async update(id: string, input: { status?: 'ACTIVE' | 'CLOSED' }): Promise<Crop> {
+    const { data } = await api.patch<ApiListing & { status?: string }>(`/listings/${id}`, input)
+    return toCrop(data)
   },
 }

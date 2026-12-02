@@ -1,24 +1,22 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { FontAwesomeIcon } from '@fortawesome/vue-fontawesome'
 import { faList, faMessage, faClockRotateLeft, faBookmark, faMagnifyingGlass, faSliders, faUser, faXmark } from '@fortawesome/free-solid-svg-icons'
 import { getProfileAvatar } from '../services/profileAvatar'
+import { useCropsStore } from '../stores/crops'
 
 const router = useRouter()
+const cropStore = useCropsStore()
 const avatarUrl = getProfileAvatar()
-const signedInUser = JSON.parse(localStorage.getItem('taste-user') ?? '{}') as { id?: string; name?: string; role?: string }
+const signedInUserRaw = JSON.parse(localStorage.getItem('taste-user') ?? '{}') as { id?: string; name?: string; role?: string }
+const signedInUser = { ...signedInUserRaw, role: signedInUserRaw.role === 'FARMER' ? 'farmer' : signedInUserRaw.role === 'BUYER' ? 'customer' : signedInUserRaw.role?.toLowerCase() }
 const farmerVerification = JSON.parse(localStorage.getItem('taste-farmer-verification') ?? 'null') as { status?: string } | null
-const isApprovedFarmer = signedInUser.role === 'farmer' && farmerVerification?.status === 'Approved'
+const isFarmer = signedInUser.role === 'farmer'
+const isApprovedFarmer = isFarmer && farmerVerification?.status === 'Approved'
 
-const savedFarmerListings = JSON.parse(localStorage.getItem('taste-farmer-listings') ?? '[]') as Array<{ id: string; name: string; image: string; status?: string; quantity?: number; location?: string; price?: number; farmer?: string; farmerId?: string }>
 type BrowseListing = { id: string | number; name: string; category: string; status: string; image: string; price?: number; quantity?: number; location?: string; farmer?: string; farmerId?: string }
-const listings: BrowseListing[] = [
-  ...savedFarmerListings.map((item) => ({ ...item, image: item.id === 'mango' ? '/images/mango.jpg' : item.id === 'kiwi' ? '/images/kiwi.jpg' : item.id === 'avocado' ? '/images/avocado.jpg' : item.image, farmer: item.farmer ?? 'H : Farmer', farmerId: item.farmerId ?? 'fmr-001', category: 'Fruits', status: item.status ?? 'Available' })),
-  { id: 1, name: 'Mango', category: 'Fruits', status: 'Available', image: '/images/mango.jpg', farmer: 'H : Farmer', farmerId: 'fmr-001' },
-  { id: 2, name: 'Kiwi', category: 'Fruits', status: 'Pre-Order', image: '/images/kiwi.jpg', farmer: 'H : Farmer', farmerId: 'fmr-001' },
-  { id: 3, name: 'Avocado', category: 'Fruits', status: 'Available', image: '/images/avocado.jpg', farmer: 'H : Farmer', farmerId: 'fmr-001' },
-]
+const listings = computed<BrowseListing[]>(() => cropStore.items.map((crop) => ({ ...crop, category: 'Fruits', status: 'Available' })))
 const saved = ref<Array<string | number>>(JSON.parse(localStorage.getItem('taste-saved-listings') ?? '[]'))
 const filterOpen = ref(false)
 const category = ref('All')
@@ -28,7 +26,8 @@ const dropdownNames = ref<string[]>([])
 const selectedStatuses = ref<string[]>(['Available'])
 const applied = ref({ category: 'All', names: [] as string[], statuses: ['Available'] })
 const search = ref('')
-const filteredListings = computed(() => listings.filter((item) => (applied.value.category === 'All' || item.category === applied.value.category) && (!applied.value.names.length || applied.value.names.includes(item.name)) && (!applied.value.statuses.length || applied.value.statuses.includes(item.status)) && item.name.toLowerCase().includes(search.value.toLowerCase())))
+const filteredListings = computed(() => listings.value.filter((item) => (applied.value.category === 'All' || item.category === applied.value.category) && (!applied.value.names.length || applied.value.names.includes(item.name)) && (!applied.value.statuses.length || applied.value.statuses.includes(item.status)) && item.name.toLowerCase().includes(search.value.toLowerCase())))
+onMounted(() => cropStore.load())
 function toggleValue(values: string[], value: string) { return values.includes(value) ? values.filter((item) => item !== value) : [...values, value] }
 function confirmSubcategories() { selectedNames.value = [...dropdownNames.value]; dropdownOpen.value = false }
 function applyFilters() { applied.value = { category: category.value, names: [...selectedNames.value], statuses: [...selectedStatuses.value] }; filterOpen.value = false }
@@ -55,7 +54,7 @@ function toggleSaved(id: string | number) {
           <img :src="listing.image" :alt="listing.name" />
           <div class="listing-title"><span>{{ listing.name }}</span><span>${{ Number(listing.price ?? 3).toFixed(2) }}/KG</span></div>
           <div class="listing-meta"><span>Location : {{ listing.location ?? 'Phnom Penh , Cambodia' }}</span><span>Available : {{ listing.quantity ?? 20 }} KG</span></div>
-          <div class="listing-meta listing-farmer"><span>{{ listing.farmer ?? 'John (Farmer)' }} | ID : {{ listing.farmerId ?? '22ddd1kd' }}</span><span>Status : {{ listing.status === 'Available' ? 'In Stock' : listing.status }}</span></div>
+          <div class="listing-meta listing-farmer"><span>{{ listing.farmer ?? 'Local Farmer' }}</span><span>Status : {{ listing.status === 'Available' ? 'In Stock' : listing.status }}</span></div>
           <div class="listing-actions">
             <button class="bookmark" :class="{ saved: saved.includes(listing.id) }" :aria-label="saved.includes(listing.id) ? 'Remove bookmark' : 'Save listing'" @click="toggleSaved(listing.id)"></button>
             <button class="offer-button" @click="router.push('/crops/' + listing.id)">View and Offer</button>
@@ -63,7 +62,7 @@ function toggleSaved(id: string | number) {
         </article>
       </section>
     </div>
-    <footer v-if="!isApprovedFarmer" class="wholesale-banner"><strong>Are you a farmer or crop distributor?</strong><em>Open Wholesale Account and</em><button @click="router.push('/farmer-verification')">Start Farmer Verification ?</button></footer>
+    <footer v-if="!isFarmer && !isApprovedFarmer" class="wholesale-banner"><strong>Are you a farmer or crop distributor?</strong><em>Open Wholesale Account and</em><button @click="router.push('/farmer-verification')">Start Farmer Verification ?</button></footer>
     <div v-if="filterOpen" class="filter-backdrop" @click.self="filterOpen = false"><aside class="filter-panel" aria-label="Product filters">
       <header class="filter-heading"><h2> Filter</h2><button aria-label="Close filters" @click="filterOpen = false"><FontAwesomeIcon :icon="faXmark" /></button></header>
       <section><h3>Crop Category</h3><div class="category-options"><button v-for="item in ['All','Fruits','Vegetables']" :key="item" :class="{ selected: category === item }" @click="category = item">{{ item }}</button></div></section>

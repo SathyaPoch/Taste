@@ -6,7 +6,6 @@ import { loginWithPhone, normalizeCambodianPhone } from '@/services/authService'
 const router = useRouter()
 const phone = ref('')
 const password = ref('')
-const verificationCode = ref('')
 const error = ref('')
 const loading = ref(false)
 
@@ -14,9 +13,8 @@ async function login() {
   error.value = ''
   loading.value = true
   try {
-    const user = await loginWithPhone(normalizeCambodianPhone(phone.value), password.value, verificationCode.value)
-    localStorage.setItem('taste-user', JSON.stringify(user))
-    await router.push(user.role === 'customer' || user.role === 'farmer' ? '/browse' : user.role === 'admin' ? '/admin' : '/')
+    const user = await loginWithPhone(normalizeCambodianPhone(phone.value), password.value)
+    await router.push(user.role === 'BUYER' || user.role === 'FARMER' ? '/browse' : user.role === 'ADMIN' ? '/admin' : '/')
   } catch (cause) {
     error.value = cause instanceof Error ? cause.message : 'Unable to sign in.'
   } finally {
@@ -31,7 +29,6 @@ async function login() {
       <h1>LOG IN</h1>
       <label>Enter Your Phone Number :<div class="phone-input"><span>+855</span><input v-model="phone" type="tel" inputmode="numeric" autocomplete="tel-national" required placeholder="12 345 678" /></div></label>
       <label>Password :<input v-model="password" type="password" autocomplete="current-password" required /></label>
-      <label>4-Digit Verification Code :<input v-model="verificationCode" type="text" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{4}" maxlength="4" required /></label>
       <button class="submit" type="submit" :disabled="loading">{{ loading ? 'Sign In' : 'Sign In' }}</button>
       <p v-if="error" class="error" role="alert">{{ error }}</p>
       <RouterLink class="forgot" to="/forgot-password">Forgot Password?</RouterLink>

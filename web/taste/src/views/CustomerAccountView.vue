@@ -1,49 +1,96 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { FontAwesomeIcon } from '@fortawesome/vue-fontawesome'
 import { faMagnifyingGlass, faSliders, faUser, faList, faMessage, faClockRotateLeft, faBookmark } from '@fortawesome/free-solid-svg-icons'
 import { getProfileAvatar, profileAvatarKey } from '../services/profileAvatar'
+import { getUser, updateUser } from '../services/users'
 
 const router = useRouter()
 const savedUser = localStorage.getItem('taste-user')
 const user = savedUser ? JSON.parse(savedUser) as { id?: string; name?: string; email?: string; phone?: string; role?: string } : {}
-const isFarmer = user.role === 'farmer'
+const savedProfile = JSON.parse(localStorage.getItem('taste-customer-profile') ?? '{}') as { name?: string; email?: string; phone?: string; location?: string; bio?: string; businessName?: string; userId?: string }
+const isFarmer = user.role?.toLowerCase() === 'farmer'
 const farmerVerification = JSON.parse(localStorage.getItem('taste-farmer-verification') ?? '{}') as { firstName?: string; lastName?: string; email?: string; farmLocation?: string; businessName?: string; userId?: string; documents?: string[] }
 const names = (user.name ?? '').split(' ')
 const firstName = ref(farmerVerification.firstName || names[0] || 'John')
 const lastName = ref(farmerVerification.lastName || names.slice(1).join(' ') || 'John')
-const email = ref(farmerVerification.email || user.email || '')
-const phone = ref(user.phone || '+855 12 345 678')
-const location = ref(farmerVerification.farmLocation || 'Phnom Penh, Phnom Penh, Cambodia')
-const bio = ref('Hello, This is John John!')
-const businessName = ref(farmerVerification.businessName ?? '')
+const email = ref(farmerVerification.email || savedProfile.email || user.email || '')
+const phone = ref(savedProfile.phone || user.phone || '+855 12 345 678')
+const location = ref(farmerVerification.farmLocation || savedProfile.location || 'Phnom Penh, Phnom Penh, Cambodia')
+const bio = ref(savedProfile.bio || '')
+const businessName = ref(farmerVerification.businessName ?? savedProfile.businessName ?? '')
 const farmerUserId = ref(farmerVerification.userId ?? user.id ?? '')
 const farmerDocuments = ref(farmerVerification.documents ?? [])
 const message = ref('')
 const avatarInput = ref<HTMLInputElement | null>(null)
 const avatarUrl = ref(getProfileAvatar())
+const saving = ref(false)
 const displayName = computed(() => `${firstName.value} ${lastName.value}`.trim())
-function chooseAvatar(event: Event) {
+onMounted(async () => {
+  if (!user.id) return
+  try {
+    const profile = await getUser(user.id)
+    const profileNames = profile.name.split(' ')
+    firstName.value = profileNames[0] ?? ''
+    lastName.value = profileNames.slice(1).join(' ')
+    email.value = profile.email ?? email.value
+    phone.value = profile.phone
+    location.value = profile.location ?? location.value
+    bio.value = profile.bio ?? bio.value
+    businessName.value = profile.businessName ?? businessName.value
+    if (profile.avatarData) {
+      avatarUrl.value = profile.avatarData
+      localStorage.setItem(profileAvatarKey(), profile.avatarData)
+    }
+  } catch (cause) {
+    message.value = cause instanceof Error ? cause.message : 'Could not load your saved profile.'
+  }
+})
+async function chooseAvatar(event: Event) {
   const file = (event.target as HTMLInputElement).files?.[0]
   if (!file) return
   if (!file.type.startsWith('image/')) { message.value = 'Choose an image file.'; return }
-  const reader = new FileReader()
-  reader.onload = () => {
-    if (typeof reader.result !== 'string') return
-    avatarUrl.value = reader.result
-    localStorage.setItem(profileAvatarKey(), reader.result)
-    message.value = 'Profile picture updated.'
+  try {
+    const bitmap = await createImageBitmap(file)
+    const scale = Math.min(1, 500 / Math.max(bitmap.width, bitmap.height))
+    const canvas = document.createElement('canvas')
+    canvas.width = Math.round(bitmap.width * scale)
+    canvas.height = Math.round(bitmap.height * scale)
+    canvas.getContext('2d')?.drawImage(bitmap, 0, 0, canvas.width, canvas.height)
+    bitmap.close()
+    avatarUrl.value = canvas.toDataURL('image/jpeg', 0.72)
+    message.value = 'Profile picture selected. Save your profile to keep it.'
+  } catch {
+    message.value = 'This picture could not be processed. Choose another image.'
   }
-  reader.readAsDataURL(file)
 }
-function updateProfile() {
-  localStorage.setItem('taste-customer-profile', JSON.stringify({ name: displayName.value, email: email.value, phone: phone.value, location: location.value, bio: bio.value, businessName: businessName.value, userId: farmerUserId.value }))
+async function updateProfile() {
+  if (!user.id) { message.value = 'Sign in again to update your profile.'; return }
+  saving.value = true
+  try {
+    const profile = await updateUser(user.id, {
+      name: displayName.value,
+      phone: phone.value,
+      email: email.value || null,
+      location: location.value || null,
+      bio: bio.value || null,
+      businessName: businessName.value || null,
+      avatarData: avatarUrl.value || null,
+    })
+    localStorage.setItem('taste-user', JSON.stringify({ ...user, id: profile.id, name: profile.name, phone: profile.phone, role: profile.role }))
+    localStorage.setItem('taste-customer-profile', JSON.stringify({ name: profile.name, email: profile.email, phone: profile.phone, location: profile.location, bio: profile.bio, businessName: profile.businessName, userId: farmerUserId.value }))
+    if (profile.avatarData) localStorage.setItem(profileAvatarKey(), profile.avatarData)
   if (isFarmer) {
     const verification = JSON.parse(localStorage.getItem('taste-farmer-verification') ?? '{}')
-    localStorage.setItem('taste-farmer-verification', JSON.stringify({ ...verification, firstName: firstName.value, lastName: lastName.value, email: email.value, farmLocation: location.value, businessName: businessName.value, userId: farmerUserId.value }))
+      localStorage.setItem('taste-farmer-verification', JSON.stringify({ ...verification, firstName: firstName.value, lastName: lastName.value, email: email.value, farmLocation: location.value, businessName: businessName.value, userId: farmerUserId.value }))
+    }
+    message.value = 'Profile updated and saved.'
+  } catch (cause) {
+    message.value = cause instanceof Error ? cause.message : 'Could not save your profile.'
+  } finally {
+    saving.value = false
   }
-  message.value = 'Profile updated.'
 }
 function logout() {
   localStorage.removeItem('taste-user')
@@ -64,7 +111,7 @@ function logout() {
         <label><span>Location<span class="required">*</span></span><input v-model="location" required /></label>
         <label class="bio-field">Bio<textarea v-model="bio" maxlength="150" /></label>
         <section v-if="isFarmer" class="farmer-account-details"><h2>Business Details</h2><label>Business/Farm Name<input v-model="businessName" /></label><label>Regional Area/Location of the Primary Farm<input v-model="location" /></label><label>User ID<input v-model="farmerUserId" /></label><p><strong>Verification documents</strong><span>{{ farmerDocuments.length ? farmerDocuments.join(', ') : 'No documents uploaded' }}</span></p></section>
-        <button class="update-button" type="submit">Update profile</button><p v-if="message" role="status">{{ message }}</p>
+        <button class="update-button" type="submit" :disabled="saving">{{ saving ? 'Saving…' : 'Update profile' }}</button><p v-if="message" role="status">{{ message }}</p>
       </div>
       <div class="account-actions"><button type="button" class="delete-button">DELETE ACCOUNT</button><button type="button" class="logout-button" @click="logout">Log Out</button></div>
     </form>

@@ -1,35 +1,71 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { FontAwesomeIcon } from '@fortawesome/vue-fontawesome'
 import { faMagnifyingGlass, faSliders, faUser, faList, faMessage, faClockRotateLeft, faBookmark } from '@fortawesome/free-solid-svg-icons'
 import { getProfileAvatar } from '../services/profileAvatar'
+import { useCropsStore } from '../stores/crops'
+import { cropService } from '../services/crops'
+import { listBuyRequests, updateBuyRequest } from '../services/buyRequests'
 
 const router = useRouter()
+const cropStore = useCropsStore()
 const avatarUrl = getProfileAvatar()
 const signedInUser = JSON.parse(localStorage.getItem('taste-user') ?? '{}') as { id?: string }
-const defaultListings = [
-  { id: 'mango', name: 'Mango', image: '/images/mango.jpg' },
-  { id: 'avocado', name: 'Avocado', image: '/images/avocado.jpg' },
-]
-const storedListings = JSON.parse(localStorage.getItem('taste-farmer-listings') ?? 'null') as typeof defaultListings | null
-const listings = ref(storedListings?.map((listing) => ({
-  ...listing,
-  image: listing.id === 'mango' ? '/images/mango.jpg' : listing.id === 'avocado' ? '/images/avocado.jpg' : listing.image,
-})) ?? defaultListings)
-type RequestState = 'Pending' | 'Accepted' | 'Rejected' | 'Completed'
-type StoredBuyRequest = { id: string; buyer?: string; farmerId?: string; crop?: string; weight?: string; discount?: string; location?: string; note?: string; status?: RequestState }
-const storedRequests = JSON.parse(localStorage.getItem('taste-buy-requests') ?? '[]') as StoredBuyRequest[]
-const requests = ref(storedRequests.filter((request) => request.farmerId === (signedInUser.id ?? 'fmr-001')).map((request) => ({ ...request, buyer: request.buyer ?? 'Customer', crop: request.crop ?? '', weight: request.weight ?? '', discount: request.discount ?? '', location: request.location ?? 'Phnom Penh, Cambodia', note: request.note ?? '', state: request.status ?? 'Pending' })))
+const listings = computed(() => cropStore.items.filter((listing) => listing.farmerId === signedInUser.id))
+type FarmerRequest = { id: string; buyer: string; crop: string; weight: string; price: string; location: string; state: 'Pending' | 'Accepted' | 'Rejected' | 'Completed' }
+const requests = ref<FarmerRequest[]>([])
+const updatingRequestIds = ref<string[]>([])
+const error = ref('')
+const listingError = ref('')
+const removingListingIds = ref<string[]>([])
+onMounted(async () => {
+  await cropStore.load()
+  try {
+    const data = await listBuyRequests()
+    requests.value = data.map((request) => ({
+      id: request.id,
+      buyer: request.buyer?.name ?? 'Buyer',
+      crop: request.listing?.cropName ?? 'Listing',
+      weight: `${request.quantity} kg`,
+      price: String(request.offeredPricePerUnit),
+      location: request.listing?.location ?? '',
+      state: request.status === 'ACCEPTED' ? 'Accepted' : request.status === 'REJECTED' ? 'Rejected' : request.status === 'COMPLETED' ? 'Completed' : 'Pending',
+    }))
+  } catch (cause) {
+    error.value = cause instanceof Error ? cause.message : 'Could not load buy requests.'
+  }
+})
 const pendingCount = computed(() => requests.value.filter((request) => request.state === 'Pending').length)
 const rejectedCount = computed(() => requests.value.filter((request) => request.state === 'Rejected').length)
 const completedCount = computed(() => requests.value.filter((request) => request.state === 'Completed').length)
-function updateRequest(id: string | number, state: 'Accepted' | 'Rejected' | 'Completed') {
+async function updateRequest(id: string, state: 'Accepted' | 'Rejected' | 'Completed') {
   const request = requests.value.find((item) => item.id === id)
-  if (request) {
-    request.state = state
-    const allRequests = JSON.parse(localStorage.getItem('taste-buy-requests') ?? '[]') as StoredBuyRequest[]
-    localStorage.setItem('taste-buy-requests', JSON.stringify(allRequests.map((item) => item.id === id ? { ...item, status: state } : item)))
+  if (request && !updatingRequestIds.value.includes(id)) {
+    updatingRequestIds.value = [...updatingRequestIds.value, id]
+    try {
+      await updateBuyRequest(id, state.toUpperCase() as 'ACCEPTED' | 'REJECTED' | 'COMPLETED')
+      request.state = state
+    } catch (cause) {
+      error.value = cause instanceof Error ? cause.message : 'Could not update the request.'
+    } finally {
+      updatingRequestIds.value = updatingRequestIds.value.filter((requestId) => requestId !== id)
+    }
+  }
+}
+async function removeListing(listing: (typeof listings.value)[number]) {
+  if (removingListingIds.value.includes(listing.id)) return
+  const confirmed = window.confirm(`Remove ${listing.name} from your active listings? It will no longer appear in Browse.`)
+  if (!confirmed) return
+  listingError.value = ''
+  removingListingIds.value = [...removingListingIds.value, listing.id]
+  try {
+    await cropService.update(listing.id, { status: 'CLOSED' })
+    cropStore.items = cropStore.items.filter((item) => item.id !== listing.id)
+  } catch (cause) {
+    listingError.value = cause instanceof Error ? cause.message : 'Could not remove this listing.'
+  } finally {
+    removingListingIds.value = removingListingIds.value.filter((id) => id !== listing.id)
   }
 }
 </script>
@@ -40,8 +76,8 @@ function updateRequest(id: string | number, state: 'Accepted' | 'Rejected' | 'Co
     <div class="portal-layout"><aside class="portal-sidebar" aria-label="Browse navigation"><button aria-label="Listings" @click="router.push('/browse')"><FontAwesomeIcon :icon="faList" /></button><button aria-label="Messages" @click="router.push('/messages')"><FontAwesomeIcon :icon="faMessage" /></button><button aria-label="History" @click="router.push('/history')"><FontAwesomeIcon :icon="faClockRotateLeft" /></button><button aria-label="Saved listings" @click="router.push('/saved')"><FontAwesomeIcon :icon="faBookmark" /></button></aside>
       <section class="portal-content"><div class="portal-title"><h1>My Active Listings</h1><button @click="router.push('/submit')">+ Add New Listing</button></div>
         <div class="portal-stats"><article class="active-stat"><h2>Active Listings</h2><strong>{{ listings.length }}</strong></article><article class="pending-stat"><h2>Pending Requests</h2><strong>{{ pendingCount }}</strong></article><article class="rejected-stat"><h2>Rejected Orders</h2><strong>{{ rejectedCount }}</strong></article><article class="completed-stat"><h2>Completed Orders</h2><strong>{{ completedCount }}</strong></article></div>
-        <div class="portal-listings"><article v-for="listing in listings" :key="listing.id" class="portal-listing"><img :src="listing.image" :alt="listing.name" /><div class="portal-listing-title"><span>{{ listing.name }}</span><span>${{ Number(listing.price ?? 3).toFixed(2) }}/KG</span></div><div class="portal-listing-meta"><span>Location : {{ listing.location ?? 'Phnom Penh · Cambodia' }}</span><span>Available : {{ listing.quantity ?? 20 }} KG</span></div><div class="portal-listing-meta"><span>John (Farmer) | ID : 22ddd1kd</span><span>Status : {{ listing.status === 'Pre-Order' ? 'Pre-Order' : 'In Stock' }}</span></div><div class="portal-listing-actions"><FontAwesomeIcon :icon="faBookmark" /><button @click="router.push('/crops/' + listing.id)">View and Offer</button></div></article></div>
-        <section class="buy-requests"><h2>Buy Requests</h2><article v-for="request in requests" :key="request.id" class="buy-request"><div class="buyer"><FontAwesomeIcon :icon="faUser" /><span><strong>{{ request.buyer }}</strong><small>{{ request.location }}</small></span></div><div class="request-details"><span><strong>Crop Type</strong>{{ request.crop }}</span><span><strong>Weight</strong>{{ request.weight }}</span><span><strong>Requesting discount</strong>{{ request.discount }}</span><span><strong>Location</strong>{{ request.location }}</span></div><p class="request-note"><strong>Notes :</strong> “{{ request.note }}”</p><div class="request-actions" v-if="request.state === 'Pending'"><button class="reject" @click="updateRequest(request.id, 'Rejected')">Reject</button><button class="accept" @click="updateRequest(request.id, 'Accepted')">Accept</button></div><label v-if="request.state === 'Pending' || request.state === 'Accepted'" class="complete-request"><input type="checkbox" @change="updateRequest(request.id, 'Completed')" /> Mark as Completed</label><strong v-else class="request-result">{{ request.state }}</strong></article></section>
+        <p v-if="listingError" class="listing-error" role="alert">{{ listingError }}</p><div class="portal-listings"><article v-for="listing in listings" :key="listing.id" class="portal-listing"><img :src="listing.image" :alt="listing.name" /><div class="portal-listing-title"><span>{{ listing.name }}</span><span>${{ Number(listing.price ?? 3).toFixed(2) }}/KG</span></div><div class="portal-listing-meta"><span>Location : {{ listing.location ?? 'Phnom Penh · Cambodia' }}</span><span>Available : {{ listing.quantity ?? 20 }} KG</span></div><div class="portal-listing-meta"><span>John (Farmer) | ID : 22ddd1kd</span><span>Status : In Stock</span></div><div class="portal-listing-actions"><FontAwesomeIcon :icon="faBookmark" /><div class="listing-action-buttons"><button @click="router.push('/crops/' + listing.id)">View and Offer</button><button class="remove-listing" :disabled="removingListingIds.includes(listing.id)" @click="removeListing(listing)">{{ removingListingIds.includes(listing.id) ? 'Removing…' : 'Remove' }}</button></div></div></article></div>
+        <section class="buy-requests"><h2>Buy Requests</h2><p v-if="error" role="alert">{{ error }}</p><article v-for="request in requests" :key="request.id" class="buy-request"><div class="buyer"><FontAwesomeIcon :icon="faUser" /><span><strong>{{ request.buyer }}</strong><small>{{ request.location }}</small></span></div><div class="request-details"><span><strong>Crop Type</strong>{{ request.crop }}</span><span><strong>Weight</strong>{{ request.weight }}</span><span><strong>Requesting discount</strong>{{ request.price }}</span><span><strong>Location</strong>{{ request.location }}</span></div><div class="request-actions" v-if="request.state === 'Pending'"><button class="reject" :disabled="updatingRequestIds.includes(request.id)" @click="updateRequest(request.id, 'Rejected')">Reject</button><button class="accept" :disabled="updatingRequestIds.includes(request.id)" @click="updateRequest(request.id, 'Accepted')">Accept</button></div><label v-else-if="request.state === 'Accepted'" class="complete-request"><input type="checkbox" :disabled="updatingRequestIds.includes(request.id)" @change="updateRequest(request.id, 'Completed')" /><span>{{ updatingRequestIds.includes(request.id) ? 'Saving…' : 'Mark as Completed' }}</span></label><strong v-else class="request-result">{{ request.state }}</strong></article></section>
       </section>
     </div>
   </main>
@@ -52,4 +88,12 @@ function updateRequest(id: string | number, state: 'Accepted' | 'Rejected' | 'Co
 @media(max-width:1000px){.portal-header{gap:18px;padding:0 16px}.portal-stats{grid-template-columns:repeat(2,minmax(0,1fr));gap:16px}.portal-listings{grid-template-columns:repeat(2,minmax(0,1fr));gap:16px}.portal-content{padding-right:18px}.request-details{flex-wrap:wrap}.portal-title h1,.buy-requests h2{font-size:25px}}
 @media(max-width:650px){.portal-header{height:auto;min-height:78px;flex-wrap:wrap;padding:12px}.portal-logo{font-size:27px}.portal-search{order:4;flex-basis:100%;height:44px}.portal-header-link{margin-left:auto;font-size:13px}.portal-layout{grid-template-columns:48px 1fr}.portal-sidebar{gap:24px}.portal-sidebar button{font-size:29px}.portal-content{padding:24px 12px}.portal-title{align-items:flex-start;gap:12px;flex-wrap:wrap}.portal-title h1,.buy-requests h2{font-size:21px}.portal-title>button{font-size:15px}.portal-stats{grid-template-columns:1fr}.portal-stats article{height:110px}.portal-listings{grid-template-columns:1fr;margin-bottom:32px}.portal-listing{padding:14px}.portal-listing>img{height:58vw;max-height:320px}.buy-requests{padding:14px}.request-actions{position:static;margin-top:12px;justify-content:flex-end;gap:12px}.request-details{gap:12px}.request-note{display:block}}
 .portal-stats{grid-template-columns:repeat(4,minmax(0,1fr));gap:clamp(14px,4.5vw,66px);max-width:1157px}.portal-stats article{min-width:0;padding:14px 16px}.portal-stats .pending-stat{background:#cbbfc5}.portal-stats .rejected-stat{background:#df7777}.portal-stats .completed-stat{background:#82958b}.portal-stats h2{font-size:clamp(11px,1.1vw,16px);white-space:nowrap}.portal-stats .pending-stat h2{color:#66535f}.portal-stats .rejected-stat h2{color:#111}.portal-stats .completed-stat h2{color:#28764e}.complete-request{position:absolute;right:110px;bottom:16px;display:flex;align-items:center;gap:10px;font:bold 16px 'DM Mono',monospace}.complete-request input{width:24px;height:24px;accent-color:#5da47f}@media(max-width:1000px){.portal-stats{grid-template-columns:repeat(2,minmax(0,1fr));gap:16px}}@media(max-width:650px){.portal-stats{grid-template-columns:1fr}.complete-request{position:static;margin-top:14px;justify-content:flex-end}}
+</style>
+
+<style scoped>
+.listing-error{color:#b4232d;margin:0 0 16px}
+.listing-action-buttons{display:flex;justify-content:flex-end;gap:8px;flex-wrap:wrap}
+.portal-listing-actions button{padding:10px 13px}
+.portal-listing-actions .remove-listing{background:#fff;color:#b4232d}
+.portal-listing-actions button:disabled{cursor:wait;opacity:.65}
 </style>

@@ -2,51 +2,62 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { FontAwesomeIcon } from '@fortawesome/vue-fontawesome'
-import { faMagnifyingGlass, faSliders, faUser, faList, faMessage, faClockRotateLeft, faBookmark, faArrowUp, faImage, faCamera, faXmark } from '@fortawesome/free-solid-svg-icons'
+import { faMagnifyingGlass, faSliders, faUser, faList, faMessage, faClockRotateLeft, faBookmark, faArrowUp, faImage, faXmark } from '@fortawesome/free-solid-svg-icons'
 import { getProfileAvatar } from '../services/profileAvatar'
+import { connectChatSocket, getConversations, getMessages, sendChatMessage, sendSocketMessage, type ChatConversation, type ChatMessage } from '../services/chat'
+import type { Socket } from 'socket.io-client'
 
 const router = useRouter()
 const avatarUrl = getProfileAvatar()
-type ChatUser = { id: string; name: string; role: string }
-const signedInUser = JSON.parse(localStorage.getItem('taste-user') ?? '{}') as Partial<ChatUser>
-const currentUser: ChatUser = { id: signedInUser.id ?? 'guest', name: signedInUser.name ?? 'Customer', role: signedInUser.role ?? 'customer' }
-const farmerUser: ChatUser = { id: 'fmr-001', name: 'H : Farmer', role: 'farmer' }
-const customerUser: ChatUser = { id: 'usr-003', name: 'New Customer', role: 'customer' }
-const peerUser = currentUser.role === 'farmer' ? customerUser : farmerUser
-const conversationKey = `taste-chat-${[currentUser.id, peerUser.id].sort().join('-')}`
-type ChatMessage = { text: string; senderId: string }
-function loadConversation(): ChatMessage[] {
-  try {
-    const saved = localStorage.getItem(conversationKey)
-    if (saved) return JSON.parse(saved) as ChatMessage[]
-  } catch {
-    localStorage.removeItem(conversationKey)
-  }
-  return [{ text: `Hello, this is ${peerUser.name}. How can I help you?`, senderId: peerUser.id }]
-}
-const conversations = [
-  { id: 1, name: peerUser.name, preview: 'Start a conversation' },
-  ...Array.from({ length: 15 }, (_, index) => ({ id: index + 2, name: `User ${String.fromCharCode(65 + index % 6)}`, preview: 'I am interested in your produce.' })),
-]
-const selected = ref(1)
+const signedInUser = JSON.parse(localStorage.getItem('taste-user') ?? '{}') as { id?: string; role?: string }
+const conversations = ref<ChatConversation[]>([])
+const selected = ref('')
 const draft = ref('')
-const messageHistories = ref<Record<number, ChatMessage[]>>(Object.fromEntries(conversations.map((chat) => [chat.id, chat.id === 1
-  ? loadConversation()
-  : [
-      { text: `Hello, this is ${chat.name}. How can I help you?`, senderId: `mock-user-${chat.id}` },
-      { text: 'I am interested in your produce.', senderId: `mock-user-${chat.id}` },
-    ],
-])))
-function syncConversation(event: StorageEvent) {
-  if (event.key !== conversationKey) return
+const messages = ref<ChatMessage[]>([])
+const attachment = ref('')
+const error = ref('')
+const sending = ref(false)
+const socketConnected = ref(false)
+let chatSocket: Socket | undefined
+const conversationName = (chat: ChatConversation) => chat.participants.find((participant) => participant.user.id !== signedInUser.id)?.user.name ?? 'Taste user'
+const conversationPreview = (chat: ChatConversation) => chat.messages[0]?.text ?? (chat.messages[0]?.imageData ? 'Photo' : 'Start a conversation')
+async function selectConversation(id: string) {
+  if (selected.value && chatSocket?.connected) chatSocket.emit('conversation:leave', { conversationId: selected.value })
+  selected.value = id
+  error.value = ''
   try {
-    messageHistories.value[1] = event.newValue ? JSON.parse(event.newValue) as ChatMessage[] : []
-  } catch {
-    messageHistories.value[1] = []
+    messages.value = await getMessages(id)
+    if (chatSocket?.connected) chatSocket.emit('conversation:join', { conversationId: id })
   }
+  catch (cause) { error.value = cause instanceof Error ? cause.message : 'Could not load messages.' }
 }
-onMounted(() => window.addEventListener('storage', syncConversation))
-onBeforeUnmount(() => window.removeEventListener('storage', syncConversation))
+onMounted(async () => {
+  try {
+    conversations.value = await getConversations()
+    if (conversations.value[0]) await selectConversation(conversations.value[0].id)
+    const token = localStorage.getItem('taste-access-token')
+    if (!token) throw new Error('Please sign in to use chat.')
+    chatSocket = connectChatSocket(token)
+    chatSocket.on('connect', async () => {
+      socketConnected.value = true
+      if (!selected.value) return
+      chatSocket?.emit('conversation:join', { conversationId: selected.value })
+      try { messages.value = await getMessages(selected.value) } catch { /* REST history can be retried by reopening the chat. */ }
+    })
+    chatSocket.on('disconnect', () => { socketConnected.value = false })
+    chatSocket.on('connect_error', () => { socketConnected.value = false; error.value = 'Live chat reconnecting. Check your connection.' })
+    chatSocket.on('chat:error', (payload: { message?: string }) => { error.value = payload.message ?? 'Chat error.' })
+    chatSocket.on('message:new', (message: ChatMessage) => appendMessage(message))
+  } catch (cause) {
+    error.value = cause instanceof Error ? cause.message : 'Could not load conversations.'
+  }
+})
+onBeforeUnmount(() => chatSocket?.disconnect())
+function appendMessage(message: ChatMessage) {
+  if (message.conversationId === selected.value && !messages.value.some(({ id }) => id === message.id)) messages.value.push(message)
+  const conversation = conversations.value.find(({ id }) => id === message.conversationId)
+  if (conversation) conversation.messages = [message]
+}
 const searchOpen = ref(false)
 const chatSearch = ref('')
 const listOpen = ref(false)
@@ -56,7 +67,8 @@ async function openChatSearch() {
   await nextTick()
   searchInput.value?.focus()
 }
-const visibleMessages = computed(() => (messageHistories.value[selected.value] ?? []).filter((message) => message.text.toLowerCase().includes(chatSearch.value.toLowerCase())).map((message) => ({ ...message, direction: message.senderId === currentUser.id ? 'outgoing' : 'incoming' })))
+const selectedChat = computed(() => conversations.value.find((chat) => chat.id === selected.value))
+const visibleMessages = computed(() => messages.value.filter((message) => (message.text ?? '').toLowerCase().includes(chatSearch.value.toLowerCase())))
 function highlightedMessage(message: string) {
   const escapeHtml = (value: string) => value.replace(/[&<>"']/g, (char) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[char]!)
   const query = chatSearch.value.trim()
@@ -65,30 +77,60 @@ function highlightedMessage(message: string) {
   const safeQuery = escapeHtml(query).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
   return safeMessage.replace(new RegExp(`(${safeQuery})`, 'gi'), '<mark>$1</mark>')
 }
-function previewFor(id: number) {
-  const history = messageHistories.value[id]
-  return history?.[history.length - 1]?.text ?? conversations.find((chat) => chat.id === id)?.preview ?? ''
+async function chooseImage(event: Event) {
+  const input = event.target as HTMLInputElement
+  const file = input.files?.[0]
+  input.value = ''
+  if (!file) return
+  if (!file.type.startsWith('image/')) { error.value = 'Choose an image file.'; return }
+  if (file.size > 5 * 1024 * 1024) { error.value = 'Choose an image smaller than 5 MB.'; return }
+  try {
+    const bitmap = await createImageBitmap(file)
+    const scale = Math.min(1, 1600 / Math.max(bitmap.width, bitmap.height))
+    const canvas = document.createElement('canvas')
+    canvas.width = Math.round(bitmap.width * scale)
+    canvas.height = Math.round(bitmap.height * scale)
+    const context = canvas.getContext('2d')
+    if (!context) throw new Error('Canvas is unavailable')
+    context.fillStyle = '#fff'
+    context.fillRect(0, 0, canvas.width, canvas.height)
+    context.drawImage(bitmap, 0, 0, canvas.width, canvas.height)
+    bitmap.close()
+    attachment.value = canvas.toDataURL('image/jpeg', 0.82)
+    error.value = ''
+  } catch {
+    error.value = 'This image format is not supported. Choose a PNG, JPG, or WEBP image.'
+  }
 }
-function sendMessage() {
-  const message = draft.value.trim()
-  if (!message) return
-  const history = messageHistories.value[selected.value] ?? (messageHistories.value[selected.value] = [])
-  history.push({ text: message, senderId: currentUser.id })
-  if (selected.value === 1) localStorage.setItem(conversationKey, JSON.stringify(history))
-  draft.value = ''
+async function sendMessage() {
+  if (!selected.value || (!draft.value.trim() && !attachment.value) || sending.value) return
+  sending.value = true
+  error.value = ''
+  try {
+    const payload = { text: draft.value.trim() || undefined, imageData: attachment.value || undefined }
+    const message = chatSocket?.connected
+      ? await sendSocketMessage(chatSocket, selected.value, payload)
+      : await sendChatMessage(selected.value, payload)
+    appendMessage(message)
+    draft.value = ''
+    attachment.value = ''
+  } catch (cause) {
+    error.value = cause instanceof Error ? cause.message : 'Could not send message.'
+  } finally { sending.value = false }
 }
 </script>
 
 <template>
   <main class="chat-page">
-    <header class="customer-header"><button class="customer-logo" @click="router.push('/browse')">Taste</button><label class="customer-search"><FontAwesomeIcon :icon="faMagnifyingGlass" aria-hidden="true" /><input placeholder="Search for your products" /></label><button v-if="signedInUser.role === 'farmer'" class="farmer-portal-link" @click="router.push('/farmer-portal')">Farmer Portal</button><button class="customer-icon" aria-label="Filters" @click="router.push('/browse')"><FontAwesomeIcon :icon="faSliders" /></button><button class="customer-profile" aria-label="User account" @click="router.push('/account')"><img v-if="avatarUrl" :src="avatarUrl" alt="Profile picture" /><FontAwesomeIcon v-else :icon="faUser" /></button></header>
+    <header class="customer-header"><button class="customer-logo" @click="router.push('/browse')">Taste</button><label class="customer-search"><FontAwesomeIcon :icon="faMagnifyingGlass" aria-hidden="true" /><input placeholder="Search for your products" /></label><button v-if="signedInUser.role?.toUpperCase() === 'FARMER'" class="farmer-portal-link" @click="router.push('/farmer-portal')">Farmer Portal</button><button class="customer-icon" aria-label="Filters" @click="router.push('/browse')"><FontAwesomeIcon :icon="faSliders" /></button><button class="customer-profile" aria-label="User account" @click="router.push('/account')"><img v-if="avatarUrl" :src="avatarUrl" alt="Profile picture" /><FontAwesomeIcon v-else :icon="faUser" /></button></header>
     <section class="chat-layout">
       <aside class="chat-sidebar" aria-label="Browse navigation"><button aria-label="Listings" @click="router.push('/browse')"><FontAwesomeIcon :icon="faList" /></button><button class="active" aria-label="Messages"><FontAwesomeIcon :icon="faMessage" /></button><button aria-label="History" @click="router.push('/history')"><FontAwesomeIcon :icon="faClockRotateLeft" /></button><button aria-label="Saved listings" @click="router.push('/saved')"><FontAwesomeIcon :icon="faBookmark" /></button></aside>
-      <nav class="conversation-list" :class="{ 'mobile-open': listOpen }" aria-label="Conversations"><button v-for="chat in conversations" :key="chat.id" :class="{ selected: selected === chat.id }" @click="selected = chat.id; listOpen = false"><span class="person-icon"><FontAwesomeIcon :icon="faUser" /></span><span><strong>{{ chat.name }}</strong><small>{{ previewFor(chat.id) }}</small></span></button></nav>
+      <nav class="conversation-list" :class="{ 'mobile-open': listOpen }" aria-label="Conversations"><button v-for="chat in conversations" :key="chat.id" :class="{ selected: selected === chat.id }" @click="selectConversation(chat.id); listOpen = false"><span class="person-icon"><FontAwesomeIcon :icon="faUser" /></span><span><strong>{{ conversationName(chat) }}</strong><small>{{ conversationPreview(chat) }}</small></span></button></nav>
       <section class="conversation" aria-label="Chat conversation">
-        <header class="conversation-header"><button class="mobile-list-toggle" aria-label="Show conversations" @click="listOpen = !listOpen"><FontAwesomeIcon :icon="faList" /></button><span class="person-icon"><FontAwesomeIcon :icon="faUser" /></span><div><strong>{{ conversations.find((chat) => chat.id === selected)?.name }}</strong><small>Phnom Penh, Cambodia</small><small>This is a bio. A random bio for users</small></div><button v-if="!searchOpen" aria-label="Search conversation" @click="openChatSearch"><FontAwesomeIcon :icon="faMagnifyingGlass" /></button><input v-else ref="searchInput" v-model="chatSearch" class="chat-search-input" placeholder="Search this chat" aria-label="Search messages" /><button v-if="searchOpen" aria-label="Close search" @click="searchOpen = false; chatSearch = ''"><FontAwesomeIcon :icon="faXmark" /></button></header>
-        <div class="messages"><p v-for="(message, index) in visibleMessages" :key="`${selected}-${index}`" class="message" :class="message.direction" v-html="highlightedMessage(message.text)"></p></div>
-        <form class="composer" @submit.prevent="sendMessage"><span class="person-icon composer-avatar" :class="{ 'has-photo': avatarUrl }"><img v-if="avatarUrl" :src="avatarUrl" alt="Your profile picture" /><FontAwesomeIcon v-else :icon="faUser" /></span><input v-model="draft" placeholder="Typing..." aria-label="Write a message" /><button class="send-button" aria-label="Send message"><FontAwesomeIcon :icon="faArrowUp" /></button><label class="attachment-button" aria-label="Attach image"><FontAwesomeIcon :icon="faImage" /><input type="file" accept="image/*" hidden /></label><label class="attachment-button video-upload" aria-label="Upload video"><FontAwesomeIcon :icon="faCamera" /><input type="file" accept="video/*" hidden /></label></form>
+        <header class="conversation-header"><button class="mobile-list-toggle" aria-label="Show conversations" @click="listOpen = !listOpen"><FontAwesomeIcon :icon="faList" /></button><span class="person-icon"><FontAwesomeIcon :icon="faUser" /></span><div><strong>{{ selectedChat ? conversationName(selectedChat) : 'Messages' }}</strong><small>Chat with Taste users · {{ socketConnected ? 'Live' : 'Reconnecting' }}</small></div><button v-if="!searchOpen" aria-label="Search conversation" @click="openChatSearch"><FontAwesomeIcon :icon="faMagnifyingGlass" /></button><input v-else ref="searchInput" v-model="chatSearch" class="chat-search-input" placeholder="Search this chat" aria-label="Search messages" /><button v-if="searchOpen" aria-label="Close search" @click="searchOpen = false; chatSearch = ''"><FontAwesomeIcon :icon="faXmark" /></button></header>
+        <p v-if="error" class="chat-error" role="alert">{{ error }}</p>
+        <div class="messages"><p v-for="message in visibleMessages" :key="message.id" class="message" :class="[message.senderId === signedInUser.id ? 'outgoing' : 'incoming', { 'image-message': !!message.imageData }]"><span v-if="message.text" v-html="highlightedMessage(message.text)"></span><img v-if="message.imageData" class="chat-image" :src="message.imageData" alt="Image attachment" /></p></div>
+        <form class="composer" @submit.prevent="sendMessage"><span class="person-icon composer-avatar" :class="{ 'has-photo': avatarUrl }"><img v-if="avatarUrl" :src="avatarUrl" alt="Your profile picture" /><FontAwesomeIcon v-else :icon="faUser" /></span><div class="composer-field"><input v-model="draft" placeholder="Typing..." aria-label="Write a message" /><button class="send-button" aria-label="Send message" :disabled="sending || (!draft.trim() && !attachment)"><FontAwesomeIcon :icon="faArrowUp" /></button></div><label class="attachment-button" aria-label="Attach image"><FontAwesomeIcon :icon="faImage" /><input type="file" accept="image/*" hidden @change="chooseImage" /></label><img v-if="attachment" class="attachment-preview" :src="attachment" alt="Selected image preview" /><button v-if="attachment" type="button" aria-label="Remove image" @click="attachment = ''"><FontAwesomeIcon :icon="faXmark" /></button></form>
       </section>
     </section>
   </main>
@@ -100,3 +142,6 @@ function sendMessage() {
 .composer .send-button{right:145px}
 @media(max-width:760px){.composer .send-button{right:116px}}
 .customer-profile img{display:block;width:38px;height:38px;border-radius:50%;object-fit:cover}@media(max-width:900px){.customer-profile img{width:32px;height:32px}}.chat-layout{grid-template-columns:58px minmax(260px,29%) 1fr}.chat-sidebar{gap:36px;border-right:0}.chat-sidebar button{font-size:35px}.farmer-portal-link{border:0;background:none;color:#fff;text-decoration:underline;font:16px 'DM Mono',monospace;white-space:nowrap;cursor:pointer}@media(max-width:900px){.farmer-portal-link{font-size:13px}}.composer-avatar{width:58px;height:58px;overflow:hidden;flex:none}.composer-avatar:after{display:none}.composer-avatar:not(.has-photo){background:transparent;color:#000;border-radius:0;font-size:42px}.composer-avatar.has-photo{background:transparent;border-radius:50%}.composer-avatar img{display:block;width:100%;height:100%;object-fit:cover;border-radius:50%}</style>
+<style scoped>.chat-image{display:block;max-width:min(420px,100%);max-height:360px;object-fit:contain;border-radius:8px;margin-top:6px}.attachment-preview{width:46px;height:46px;object-fit:cover;border-radius:6px}.chat-error{margin:6px 20px;color:#a32222;font-size:14px}</style>
+<style scoped>.attachment-preview{width:112px;height:72px;object-fit:contain;background:#fff;border:1px solid #888;border-radius:6px;padding:3px}.composer .attachment-button{width:38px;height:38px;display:grid;place-items:center;flex:none}.composer .attachment-button svg{font-size:24px}.composer>button[aria-label="Remove image"]{width:32px;height:32px;display:grid;place-items:center;flex:none}</style>
+<style scoped>.composer-field{position:relative;flex:1;min-width:0}.composer-field>input{width:100%;padding-right:58px}.composer-field .send-button{position:absolute;right:12px;top:50%;transform:translateY(-50%);margin:0;background:#000;color:#fff;border-radius:50%;width:28px;height:28px;display:grid;place-items:center;font-size:18px}.composer-field .send-button:disabled{opacity:.6;cursor:not-allowed}.messages .image-message{min-width:0;background:transparent;border:0;padding:0;text-align:left}.messages .image-message .chat-image{display:block;max-width:min(620px,100%);max-height:420px;object-fit:contain;border-radius:8px;margin:0}</style>

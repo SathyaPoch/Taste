@@ -3,8 +3,11 @@ import { ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { FontAwesomeIcon } from '@fortawesome/vue-fontawesome'
 import { faMagnifyingGlass, faSliders, faUser, faList, faMessage, faClockRotateLeft, faBookmark, faXmark, faCloudArrowUp } from '@fortawesome/free-solid-svg-icons'
+import { cropService } from '../services/crops'
+import { useCropsStore } from '../stores/crops'
 
 const router = useRouter()
+const crops = useCropsStore()
 const name = ref('')
 const variety = ref('')
 const status = ref('Available')
@@ -15,11 +18,13 @@ const description = ref('')
 const image = ref('')
 const fileInput = ref<HTMLInputElement | null>(null)
 const error = ref('')
+const isSubmitting = ref(false)
 type SavedListing = { id: string; name: string; image: string; variety?: string; status?: string; quantity?: number; location?: string; price?: number; description?: string }
 async function chooseImage(event: Event) {
   const file = (event.target as HTMLInputElement).files?.[0]
   if (!file) return
-  if (!file.type.startsWith('image/')) { error.value = 'Choose an image file.'; return }
+  if (!['image/jpeg', 'image/png', 'image/webp'].includes(file.type)) { error.value = 'Choose a JPG, PNG, or WEBP image.'; return }
+  if (file.size > 10 * 1024 * 1024) { error.value = 'Choose an image smaller than 10 MB.'; return }
   try {
     const bitmap = await createImageBitmap(file)
     const scale = Math.min(1, 1000 / Math.max(bitmap.width, bitmap.height))
@@ -34,30 +39,23 @@ async function chooseImage(event: Event) {
     error.value = 'This image could not be processed. Choose another photo.'
   }
 }
-function submitListing() {
-  if (!name.value.trim() || !quantity.value || !location.value.trim() || !price.value || !description.value.trim()) {
-    error.value = 'Complete the required listing details.'
+async function submitListing() {
+  if (isSubmitting.value) return
+  if (!name.value.trim() || !quantity.value || !location.value.trim() || !price.value || !description.value.trim() || !image.value) {
+    error.value = 'Complete the required listing details and upload a photo.'
     return
   }
-  const listings = JSON.parse(localStorage.getItem('taste-farmer-listings') ?? 'null') as SavedListing[] | null ?? [
-    { id: 'mango', name: 'Mango', image: '/images/mango.jpg' },
-    { id: 'avocado', name: 'Avocado', image: '/images/avocado.jpg' },
-  ]
-  const signedInUser = JSON.parse(localStorage.getItem('taste-user') ?? '{}') as { id?: string; name?: string }
-  const listing = { id: `farmer-${Date.now()}`, farmerId: signedInUser.id ?? 'fmr-001', farmer: signedInUser.name ?? 'H : Farmer', name: name.value.trim(), variety: variety.value.trim(), status: status.value, quantity: Number(quantity.value), location: location.value.trim(), price: Number(price.value), description: description.value.trim(), image: image.value || '/images/fruit-plate.jpg' }
-  listings.unshift(listing)
+  isSubmitting.value = true
   try {
-    localStorage.setItem('taste-farmer-listings', JSON.stringify(listings))
+    await cropService.submit({ name: name.value.trim(), price: Number(price.value), quantity: Number(quantity.value), location: location.value.trim(), unit: 'kg', availableAt: new Date().toISOString().slice(0, 10), imageData: image.value })
+    crops.loaded = false
+    await crops.load()
+    await router.push('/farmer-portal')
   } catch {
-    const compactListings = listings.map((item) => ({ ...item, image: item.image.startsWith('data:image/') ? '/images/fruit-plate.jpg' : item.image }))
-    try {
-      localStorage.setItem('taste-farmer-listings', JSON.stringify(compactListings))
-    } catch {
-      error.value = 'Browser storage is full. Remove some saved data and try again.'
-      return
-    }
+    error.value = 'Could not publish the listing. Check your connection and sign in again.'
+  } finally {
+    isSubmitting.value = false
   }
-  router.push('/farmer-portal')
 }
 </script>
 
@@ -68,8 +66,8 @@ function submitListing() {
       <section class="create-content"><div class="create-title"><button aria-label="Back to Farmer Portal" @click="router.push('/farmer-portal')">‹</button><h1>Create a new crop listing</h1><button aria-label="Close" @click="router.push('/farmer-portal')"><FontAwesomeIcon :icon="faXmark" /></button></div>
         <form class="crop-form" @submit.prevent="submitListing"><section class="basic-info"><h2>Basic Crop Information<span>*</span></h2><label>Crop Name (e.g., Apple, Banana)*:<input v-model="name" required /></label><label>Variety (e.g., “Red Apple”, “”) :<input v-model="variety" /></label><label>Status:<select v-model="status"><option>Available</option><option>Pre-Order</option></select></label><label>Total Weight:<input v-model="quantity" type="number" min="1" required /></label><label>Location:<input v-model="location" required /></label><label>Price per KG:<input v-model="price" type="number" min="0.01" step="0.01" placeholder="e.g. 3.50" required /></label></section>
           <label class="description-field">Product Description*<textarea v-model="description" placeholder="Write a summary about the crop" required /></label>
-          <section class="photos-field"><h2>Photos*</h2><div class="photo-upload" :style="image ? { backgroundImage: `url(${image})` } : undefined" @click="fileInput?.click()"><input ref="fileInput" type="file" accept="image/*" @change="chooseImage" /><template v-if="!image"><FontAwesomeIcon :icon="faCloudArrowUp" /><span>Drag and drop the photo of the products or <u>browse files</u></span><small>Accepted formats: PNG, JPG (10MB max per file)</small></template></div></section>
-          <div class="form-actions"><p v-if="error" role="alert">{{ error }}</p><button type="button" class="cancel" @click="router.push('/farmer-portal')">CANCEL</button><button class="done" type="submit">DONE</button></div>
+          <section class="photos-field"><h2>Photos*</h2><div class="photo-upload" :style="image ? { backgroundImage: `url(${image})` } : undefined" @click="fileInput?.click()"><input ref="fileInput" type="file" accept="image/jpeg,image/png,image/webp" @change="chooseImage" /><template v-if="!image"><FontAwesomeIcon :icon="faCloudArrowUp" /><span>Drag and drop the photo of the products or <u>browse files</u></span><small>Accepted formats: JPG, PNG, WEBP (10MB max per file)</small></template></div></section>
+          <div class="form-actions"><p v-if="error" role="alert">{{ error }}</p><button type="button" class="cancel" :disabled="isSubmitting" @click="router.push('/farmer-portal')">CANCEL</button><button class="done" type="submit" :disabled="isSubmitting">{{ isSubmitting ? 'SAVING…' : 'DONE' }}</button></div>
         </form>
       </section>
     </div>

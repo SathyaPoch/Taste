@@ -5,12 +5,8 @@ function getSavedUser() {
   if (!savedUser) return null
   try {
     const user = JSON.parse(savedUser) as { id?: string; role?: string }
-    const databaseRole = user.id === 'fmr-001' ? 'farmer' : user.id === 'usr-002' ? 'customer' : undefined
-    if (databaseRole && user.role !== databaseRole) {
-      user.role = databaseRole
-      localStorage.setItem('taste-user', JSON.stringify(user))
-    }
-    return user
+    const role = user.role?.toUpperCase()
+    return { ...user, role: role === 'BUYER' ? 'customer' : role?.toLowerCase() }
   } catch {
     return null
   }

@@ -22,7 +22,7 @@ export const useCropsStore = defineStore('crops', () => {
     }
   }
 
-  async function add(input: Pick<Crop, 'name' | 'price' | 'quantity' | 'location' | 'farmer'>) {
+  async function add(input: { name: string; price: number; quantity: number; location: string; unit: string; availableAt: string; imageData: string }) {
     const crop = await cropService.submit(input)
     items.value.unshift(crop)
     loaded.value = true

@@ -1,54 +1,107 @@
 ﻿<script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
+import { logout as clearAuth } from '../services/authService'
+import { getUsers, revokeFarmerPrivileges, type AppUser } from '../services/users'
+import { getFarmerVerifications, updateFarmerVerification, type FarmerVerification, type FarmerVerificationDocument } from '../services/farmerVerifications'
 
-type FarmerRequest = Record<string, string | string[]>
 const router = useRouter()
 const search = ref('')
 const user = JSON.parse(localStorage.getItem('taste-user') ?? '{}') as { name?: string }
-const request = ref<FarmerRequest | null>(JSON.parse(localStorage.getItem('taste-farmer-verification') ?? 'null'))
-const flaggedUsers = ref<string[]>(JSON.parse(localStorage.getItem('taste-flagged-users') ?? '[]'))
-const status = ref(String(request.value?.status ?? 'Pending'))
-const pendingCount = computed(() => request.value && status.value === 'Pending' ? 1 : 0)
-const approvedCount = computed(() => status.value === 'Approved' ? 1 : 0)
-const flaggedCount = computed(() => flaggedUsers.value.length)
+const requests = ref<FarmerVerification[]>([])
+const documentsToReview = ref<FarmerVerificationDocument[]>([])
+const legacyDocumentNames = ref<string[]>([])
+const documentReviewOpen = ref(false)
+const updatingIds = ref<string[]>([])
+const users = ref<AppUser[]>([])
+const usersError = ref('')
+onMounted(async () => {
+  const [usersResult, requestsResult] = await Promise.allSettled([getUsers(), getFarmerVerifications()])
+  if (usersResult.status === 'fulfilled') users.value = usersResult.value
+  else usersError.value = usersResult.reason instanceof Error ? usersResult.reason.message : 'Could not load users.'
+  if (requestsResult.status === 'fulfilled') requests.value = requestsResult.value
+  else usersError.value = requestsResult.reason instanceof Error ? requestsResult.reason.message : 'Could not load farmer verification requests.'
+})
+const customerCount = computed(() => users.value.filter((item) => item.role === 'BUYER').length)
+const farmerCount = computed(() => users.value.filter((item) => item.role === 'FARMER').length)
+const pendingCount = computed(() => requests.value.filter((request) => request.status === 'PENDING').length)
+const approvedCount = computed(() => requests.value.filter((request) => request.status === 'APPROVED').length)
+const flaggedCount = computed(() => requests.value.filter((request) => request.status === 'FLAGGED').length)
 const matchesSearch = (record: unknown) => !search.value || JSON.stringify(record ?? {}).toLowerCase().includes(search.value.toLowerCase())
-const requestId = computed(() => String(request.value?.userId ?? ''))
-const requestFlagged = computed(() => Boolean(requestId.value && flaggedUsers.value.includes(requestId.value)))
-function approveRequest() {
-  if (!request.value || requestFlagged.value) return
-  status.value = 'Approved'
-  request.value.status = 'Approved'
-  localStorage.setItem('taste-farmer-verification', JSON.stringify(request.value))
+const visibleRequests = computed(() => requests.value.filter((request) => request.status !== 'APPROVED' && request.status !== 'REVOKED').filter(matchesSearch))
+async function setRequestStatus(request: FarmerVerification, status: Exclude<FarmerVerification['status'], 'REVOKED'>) {
+  if (updatingIds.value.includes(request.id)) return
+  updatingIds.value = [...updatingIds.value, request.id]
+  usersError.value = ''
+  try {
+    const updated = await updateFarmerVerification(request.id, status)
+    request.status = updated.status
+  } catch (cause) {
+    usersError.value = cause instanceof Error ? cause.message : 'Could not update this verification request.'
+  } finally {
+    updatingIds.value = updatingIds.value.filter((id) => id !== request.id)
+  }
 }
-function reviewDocs() {
-  const names = request.value?.documents
-  window.alert(`Uploaded files: ${Array.isArray(names) ? names.join(', ') : names || 'No file names available'}`)
+async function approveAll() {
+  for (const request of requests.value.filter((item) => item.status === 'PENDING')) {
+    await setRequestStatus(request, 'APPROVED')
+  }
 }
-function toggleFlag(id: string) {
-  if (!id) return
-  flaggedUsers.value = flaggedUsers.value.includes(id)
-    ? flaggedUsers.value.filter((flaggedId) => flaggedId !== id)
-    : [...flaggedUsers.value, id]
-  localStorage.setItem('taste-flagged-users', JSON.stringify(flaggedUsers.value))
+function toggleApproval(request: FarmerVerification, event: Event) {
+  const approved = (event.target as HTMLInputElement).checked
+  void approveRequest(request, approved)
 }
-function clearFlags() {
-  flaggedUsers.value = []
-  localStorage.setItem('taste-flagged-users', '[]')
+function approveRequest(request: FarmerVerification, approved = true) {
+  void setRequestStatus(request, approved ? 'APPROVED' : 'PENDING')
 }
-function logout() { localStorage.removeItem('taste-user'); router.push('/login') }
+async function revokeFarmer(user: AppUser) {
+  if (updatingIds.value.includes(user.id)) return
+  updatingIds.value = [...updatingIds.value, user.id]
+  usersError.value = ''
+  try {
+    const updated = await revokeFarmerPrivileges(user.id)
+    const index = users.value.findIndex((item) => item.id === user.id)
+    if (index !== -1) users.value[index] = updated
+    const verification = requests.value.find((item) => item.userId === user.id)
+    if (verification?.status === 'APPROVED') verification.status = 'REVOKED'
+  } catch (cause) {
+    usersError.value = cause instanceof Error ? cause.message : 'Could not revoke farmer privileges.'
+  } finally {
+    updatingIds.value = updatingIds.value.filter((id) => id !== user.id)
+  }
+}
+function reviewDocs(request: FarmerVerification) {
+  documentsToReview.value = request.documents.filter((item): item is FarmerVerificationDocument => typeof item !== 'string')
+  legacyDocumentNames.value = request.documents.filter((item): item is string => typeof item === 'string')
+  documentReviewOpen.value = true
+}
+function closeDocumentReview() { documentReviewOpen.value = false; documentsToReview.value = []; legacyDocumentNames.value = [] }
+function logout() { clearAuth(); router.push('/login') }
 </script>
 
 <template>
   <main class="admin-page">
-    <header class="admin-header"><button class="admin-logo" @click="logout">Taste</button><button class="admin-profile" aria-label="Log out" @click="logout"></button></header>
+    <header class="admin-header"><button class="admin-logo" @click="router.push('/admin')">Taste</button><button class="admin-profile" @click="logout">Log Out</button></header>
     <section class="admin-content"><h1>Welcome, {{ user.name || 'Admin' }}</h1>
-      <div class="stat-grid"><article class="stat users"><h2>Total Users</h2><div class="user-total"><strong>42</strong><span>32 customers<br />10 farmers</span></div></article><article class="stat pending"><h2>Pending Requests</h2><strong>{{ pendingCount }}</strong></article><article class="stat approved"><h2>Approved Requests</h2><strong>{{ approvedCount }}</strong></article><article class="stat flagged"><h2>Flagged</h2><strong>{{ flaggedCount }}</strong></article></div>
-      <div class="toolbar"><label class="user-search"><span aria-hidden="true">⌕</span><input v-model="search" placeholder="Search for users" /></label><button class="secondary-button" @click="clearFlags">Unselect All</button><button v-if="requestId" class="review-button" :disabled="requestFlagged" @click="approveRequest">Approve All</button></div>
-      <article v-if="matchesSearch({ name: 'UserName', id: 'user-01' })" class="user-row"><span class="avatar"></span><div><strong>UserName</strong><small>Phnom Penh , Cambodia</small><small>(+855)12 345 678</small></div><span class="user-id-label">ID<br /><br />#user-01</span></article>
-      <article v-if="request && matchesSearch(request)" class="user-row farmer-row"><span class="avatar"></span><div class="farmer-identity"><strong>Farmer</strong><small>{{ request.farmLocation || 'Phnom Penh , Cambodia' }}</small><small>{{ request.phone || '(+855)12 345 678' }}</small></div><div class="farmer-field id-field"><span>ID</span><strong>{{ request.userId || '#user-02' }}</strong></div><div class="farmer-field business-field"><span>Business name</span><strong>{{ request.businessName || 'Selling Fruits' }}</strong></div><div class="farmer-field farm-field"><span>Farm Location</span><strong>{{ request.farmLocation || 'Phnom Penh , Cambodia' }}</strong></div><div class="farmer-field status-field"><span>Status</span><strong class="request-status" :class="{ 'request-flagged': requestFlagged }">{{ requestFlagged ? 'Flagged' : status }}</strong></div><div class="row-actions"><label><input type="checkbox" :checked="status === 'Approved'" :disabled="requestFlagged" @change="approveRequest" /> Approve</label><button class="review-button" @click="reviewDocs">Review Docs</button></div><button class="flag-button request-flag-button" :class="{ flagged: requestFlagged }" @click="toggleFlag(requestId)">{{ requestFlagged ? 'Unflag User' : 'Flag as Sus' }}</button></article>
-      <p v-else-if="!request" class="empty-state">No farmer verification requests yet.</p>
+      <div class="stat-grid"><article class="stat users"><h2>Total Users</h2><div class="user-total"><strong>{{ users.length }}</strong><span>{{ customerCount }} buyers<br />{{ farmerCount }} farmers</span></div></article><article class="stat pending"><h2>Pending Requests</h2><strong>{{ pendingCount }}</strong></article><article class="stat approved"><h2>Approved Requests</h2><strong>{{ approvedCount }}</strong></article><article class="stat flagged"><h2>Flagged</h2><strong>{{ flaggedCount }}</strong></article></div>
+      <div class="toolbar"><label class="user-search"><span aria-hidden="true">⌕</span><input v-model="search" placeholder="Search for users" /></label><button v-if="pendingCount" class="review-button" :disabled="updatingIds.length > 0" @click="approveAll">Approve All</button></div>
+      <p v-if="usersError" class="empty-state" role="alert">{{ usersError }}</p>
+      <article v-for="item in users.filter(matchesSearch)" :key="item.id" class="user-row"><span class="avatar"></span><div><strong>{{ item.name }}</strong><small>{{ item.role }}</small><small>{{ item.phone }}</small><button v-if="item.role === 'FARMER'" class="revoke-farmer-button" :disabled="updatingIds.includes(item.id)" @click="revokeFarmer(item)">{{ updatingIds.includes(item.id) ? 'Updating…' : 'Revoke Farmer Privileges' }}</button></div><span class="user-id-label">ID<br /><br />{{ item.id }}</span></article>
+      <article v-for="request in visibleRequests" :key="request.id" class="user-row farmer-row"><span class="avatar"></span><div class="farmer-identity"><strong>{{ request.user?.name || `${request.firstName} ${request.lastName}` }}</strong><small>{{ request.farmLocation }}</small><small>{{ request.user?.phone || request.email || 'Contact details unavailable' }}</small></div><div class="farmer-field id-field"><span>ID</span><strong>{{ request.userId }}</strong></div><div class="farmer-field business-field"><span>Business name</span><strong>{{ request.businessName }}</strong></div><div class="farmer-field farm-field"><span>Farm Location</span><strong>{{ request.farmLocation }}</strong></div><div class="farmer-field status-field"><span>Status</span><strong class="request-status" :class="{ 'request-flagged': request.status === 'FLAGGED' }">{{ request.status === 'PENDING' ? 'Pending' : request.status === 'APPROVED' ? 'Approved' : 'Flagged' }}</strong></div><div class="row-actions"><label><input type="checkbox" :checked="request.status === 'APPROVED'" :disabled="updatingIds.includes(request.id) || request.status === 'FLAGGED'" @change="toggleApproval(request, $event)" /> Approve</label><button v-if="request.status === 'PENDING'" class="approve-request-button" :disabled="updatingIds.includes(request.id)" @click="approveRequest(request)">Approve</button><button class="review-button" :disabled="updatingIds.includes(request.id)" @click="reviewDocs(request)">Review Docs</button></div><button class="flag-button request-flag-button" :class="{ flagged: request.status === 'FLAGGED' }" :disabled="updatingIds.includes(request.id)" @click="setRequestStatus(request, request.status === 'FLAGGED' ? 'PENDING' : 'FLAGGED')">{{ request.status === 'FLAGGED' ? 'Unflag User' : 'Flag as Sus' }}</button></article>
+      <p v-if="!visibleRequests.length" class="empty-state">No pending or flagged farmer verification requests.</p>
     </section>
+    <div v-if="documentReviewOpen" class="document-modal-backdrop" role="presentation" @click.self="closeDocumentReview">
+      <section class="document-modal" role="dialog" aria-modal="true" aria-labelledby="document-modal-title">
+        <header><h2 id="document-modal-title">Farmer verification documents</h2><button aria-label="Close document preview" @click="closeDocumentReview">×</button></header>
+        <p v-if="legacyDocumentNames.length" class="legacy-document-note">These files were submitted before document storage was enabled, so only their filenames are available: {{ legacyDocumentNames.join(', ') }}</p>
+        <p v-if="!documentsToReview.length && !legacyDocumentNames.length" class="empty-state">No documents were attached to this request.</p>
+        <article v-for="document in documentsToReview" :key="document.name" class="document-preview">
+          <div class="document-preview-title"><strong>{{ document.name }}</strong><a :href="document.dataUrl" :download="document.name">Download</a></div>
+          <img v-if="document.mimeType.startsWith('image/')" :src="document.dataUrl" :alt="document.name" />
+          <iframe v-else :src="document.dataUrl" :title="document.name" />
+        </article>
+      </section>
+    </div>
   </main>
 </template>
 
@@ -64,4 +117,17 @@ function logout() { localStorage.removeItem('taste-user'); router.push('/login')
 @media(max-width:650px){.farmer-row{grid-template-columns:42px minmax(0,1fr);gap:12px}.farmer-row .farmer-identity{grid-column:2;grid-row:1}.farmer-row .id-field,.farmer-row .business-field,.farmer-row .farm-field,.farmer-row .status-field{grid-column:2!important;grid-row:auto}.farmer-row .row-actions{grid-column:2;grid-row:auto;gap:16px;align-items:flex-start}.farmer-row .request-flag-button{grid-column:2;grid-row:auto;justify-self:start}.farmer-row .avatar{grid-row:1}.farmer-row .row-actions label{font-size:12px}.farmer-row .row-actions input{width:20px;height:20px}.farmer-row .review-button{min-width:100px;padding:10px 12px}}
 @media(max-width:1050px) and (min-width:761px){.farmer-row{grid-template-columns:42px minmax(125px,1.25fr) minmax(55px,.55fr) minmax(95px,.85fr) minmax(120px,1fr) minmax(70px,.6fr) minmax(110px,.9fr) minmax(75px,.65fr);gap:6px;padding:8px;min-height:142px}.farmer-row .avatar{grid-column:1;grid-row:1}.farmer-row .farmer-identity{grid-column:2;grid-row:1}.farmer-row .farmer-identity small{font-size:11px}.farmer-row .farmer-field{grid-row:1;gap:20px;padding-top:5px}.farmer-row .farmer-field>span,.farmer-row .farmer-field>strong{font-size:11px;white-space:normal;overflow-wrap:anywhere}.farmer-row .id-field{grid-column:3}.farmer-row .business-field{grid-column:4}.farmer-row .farm-field{grid-column:5}.farmer-row .status-field{grid-column:6}.farmer-row .row-actions{grid-column:7;grid-row:1;gap:40px;align-items:flex-start}.farmer-row .row-actions label{font-size:12px}.farmer-row .row-actions input{width:19px;height:19px}.farmer-row .review-button{min-width:95px;padding:10px 8px;font-size:11px}.farmer-row .request-flag-button{grid-column:8;grid-row:1;font-size:10px;white-space:normal;justify-self:end;margin-top:5px}}
 @media(max-width:760px) and (min-width:651px){.farmer-row{grid-template-columns:42px minmax(0,1fr) minmax(0,1fr) 125px;min-height:0;padding:12px;gap:12px}.farmer-row .avatar{grid-column:1;grid-row:1}.farmer-row .farmer-identity{grid-column:2/4;grid-row:1}.farmer-row .id-field{grid-column:2!important;grid-row:2}.farmer-row .business-field{grid-column:3!important;grid-row:2}.farmer-row .farm-field{grid-column:2!important;grid-row:3}.farmer-row .status-field{grid-column:3!important;grid-row:3}.farmer-row .row-actions{grid-column:4;grid-row:1/4;gap:24px}.farmer-row .request-flag-button{grid-column:4;grid-row:4;justify-self:start}}
+</style>
+<style scoped>.admin-profile{width:auto;height:auto;margin-right:48px;padding:12px 22px;border:1px solid #a4b7ad;border-radius:8px;background:transparent;color:#fff;font:16px Arial,sans-serif;position:static;cursor:pointer}.admin-profile:before,.admin-profile:after{display:none}</style>
+<style scoped>
+.approve-request-button{border:0;border-radius:10px;padding:11px 20px;background:#5da47f;color:#fff;font:13px 'DM Mono',monospace;cursor:pointer}
+.approve-request-button:disabled{cursor:wait;opacity:.65}
+.revoke-farmer-button{margin-top:10px;border:1px solid #b4232d;border-radius:6px;background:#fff;color:#b4232d;padding:7px 10px;font-size:12px;cursor:pointer}
+.revoke-farmer-button:disabled{cursor:wait;opacity:.65}
+.document-modal-backdrop{position:fixed;inset:0;z-index:20;display:grid;place-items:center;background:#0008;padding:20px}
+.document-modal{width:min(100%,900px);max-height:min(90vh,1000px);overflow:auto;border-radius:12px;background:#fff;padding:22px;box-shadow:0 16px 48px #0005}
+.document-modal>header{display:flex;justify-content:space-between;align-items:center;gap:16px;border-bottom:1px solid #ddd;padding-bottom:12px;margin-bottom:16px}
+.document-modal h2{margin:0;font-size:22px}.document-modal>header button{border:0;background:none;font-size:30px;cursor:pointer}
+.document-preview{border:1px solid #ddd;border-radius:8px;padding:12px;margin:14px 0}.document-preview-title{display:flex;justify-content:space-between;gap:16px;overflow-wrap:anywhere;margin-bottom:12px}.document-preview-title a{color:#28764e;white-space:nowrap}
+.document-preview img,.document-preview iframe{display:block;width:100%;height:min(65vh,700px);object-fit:contain;border:0;background:#f3f3f3}.legacy-document-note{padding:12px;background:#fff6dc;border-radius:6px}
 </style>
