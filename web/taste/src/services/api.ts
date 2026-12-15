@@ -1,9 +1,10 @@
 import axios from 'axios'
+import { useAuthStore } from '@/stores/auth'
 
 export const api = axios.create({ baseURL: '/api/v1' })
 
 api.interceptors.request.use((config) => {
-  const token = localStorage.getItem('taste-access-token')
+  const token = useAuthStore().token
   if (token) config.headers.Authorization = `Bearer ${token}`
   return config
 })

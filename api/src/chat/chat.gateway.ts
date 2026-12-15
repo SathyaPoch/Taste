@@ -18,7 +18,7 @@ type AuthenticatedSocket = Socket & { data: { user: SocketUser } };
 
 @WebSocketGateway({
   namespace: '/chat',
-  cors: { origin: true, credentials: true },
+  cors: { origin: process.env.FRONTEND_ORIGIN ?? 'http://localhost:5173' },
   maxHttpBufferSize: 8 * 1024 * 1024,
 })
 export class ChatGateway implements OnGatewayInit {

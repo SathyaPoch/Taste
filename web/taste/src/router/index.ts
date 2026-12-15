@@ -1,15 +1,11 @@
 import { createRouter, createWebHistory } from 'vue-router'
+import { useAuthStore } from '@/stores/auth'
 
 function getSavedUser() {
-  const savedUser = localStorage.getItem('taste-user')
-  if (!savedUser) return null
-  try {
-    const user = JSON.parse(savedUser) as { id?: string; role?: string }
-    const role = user.role?.toUpperCase()
-    return { ...user, role: role === 'BUYER' ? 'customer' : role?.toLowerCase() }
-  } catch {
-    return null
-  }
+  const user = useAuthStore().user
+  if (!user) return null
+  const role = user.role.toUpperCase()
+  return { ...user, role: role === 'BUYER' ? 'customer' : role.toLowerCase() }
 }
 
 const router = createRouter({

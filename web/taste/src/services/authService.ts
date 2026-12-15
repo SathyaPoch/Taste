@@ -1,11 +1,7 @@
 import { api } from './api'
+import { useAuthStore, type AuthUser } from '@/stores/auth'
 
-export interface User {
-  id: string
-  phone: string
-  name: string
-  role: 'FARMER' | 'BUYER' | 'ADMIN'
-}
+export type User = AuthUser
 
 interface AuthResponse {
   accessToken: string
@@ -18,8 +14,7 @@ export function normalizeCambodianPhone(phone: string): string {
 }
 
 async function saveAuth(response: AuthResponse): Promise<User> {
-  localStorage.setItem('taste-access-token', response.accessToken)
-  localStorage.setItem('taste-user', JSON.stringify(response.user))
+  useAuthStore().setSession(response.accessToken, response.user)
   return response.user
 }
 
@@ -34,6 +29,5 @@ export async function signUpWithPhone(name: string, phone: string, password: str
 }
 
 export function logout() {
-  localStorage.removeItem('taste-access-token')
-  localStorage.removeItem('taste-user')
+  useAuthStore().clearSession()
 }

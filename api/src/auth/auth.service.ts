@@ -1,6 +1,7 @@
 import { ConflictException, Injectable, UnauthorizedException } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
 import { UserRole } from '@prisma/client';
+import * as argon2 from 'argon2';
 import * as bcrypt from 'bcryptjs';
 import { Prisma } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
@@ -12,7 +13,7 @@ export class AuthService {
   constructor(private readonly prisma: PrismaService, private readonly jwt: JwtService) {}
 
   async signup(dto: SignupDto) {
-    const passwordHash = await bcrypt.hash(dto.password, 12);
+    const passwordHash = await argon2.hash(dto.password);
     try {
       const user = await this.prisma.user.create({ data: {
         name: dto.name,
@@ -31,8 +32,16 @@ export class AuthService {
 
   async login(dto: LoginDto) {
     const user = await this.prisma.user.findUnique({ where: { phone: dto.phone } });
-    if (!user?.passwordHash || !(await bcrypt.compare(dto.password, user.passwordHash))) {
+    const validPassword = user?.passwordHash
+      ? user.passwordHash.startsWith('$argon2')
+        ? await argon2.verify(user.passwordHash, dto.password)
+        : await bcrypt.compare(dto.password, user.passwordHash)
+      : false;
+    if (!user || !validPassword) {
       throw new UnauthorizedException('Invalid phone number or password');
+    }
+    if (!user.passwordHash!.startsWith('$argon2')) {
+      await this.prisma.user.update({ where: { id: user.id }, data: { passwordHash: await argon2.hash(dto.password) } });
     }
     return this.issueToken(user);
   }

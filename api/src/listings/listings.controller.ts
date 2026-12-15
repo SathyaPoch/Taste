@@ -6,6 +6,9 @@ import { JwtAuthGuard } from '../auth/jwt-auth.guard';
 import { CreateListingDto } from './dto/create-listing.dto';
 import { UpdateListingDto } from './dto/update-listing.dto';
 import { ListingsService } from './listings.service';
+import { Roles } from '../auth/roles.decorator';
+import { RolesGuard } from '../auth/roles.guard';
+import { UserRole } from '@prisma/client';
 
 class ListListingsQuery {
   @IsOptional() @Type(() => Number) @IsInt() @Min(1) page = 1;
@@ -19,7 +22,7 @@ export class ListingsController {
   constructor(private readonly listings: ListingsService) {}
 
   @Get() findAll(@Query() query: ListListingsQuery) { return this.listings.findAll(query); }
-  @Post() @UseGuards(JwtAuthGuard) create(@Body() dto: CreateListingDto, @CurrentUser() actor: RequestUser) { return this.listings.create(dto, actor); }
+  @Post() @UseGuards(JwtAuthGuard, RolesGuard) @Roles(UserRole.FARMER) create(@Body() dto: CreateListingDto, @CurrentUser() actor: RequestUser) { return this.listings.create(dto, actor); }
   @Get(':id') findOne(@Param('id') id: string) { return this.listings.findOne(id); }
   @Patch(':id') @UseGuards(JwtAuthGuard) update(@Param('id') id: string, @Body() dto: UpdateListingDto, @CurrentUser() actor: RequestUser) { return this.listings.update(id, dto, actor); }
   @Delete(':id') @UseGuards(JwtAuthGuard) @HttpCode(HttpStatus.NO_CONTENT) remove(@Param('id') id: string, @CurrentUser() actor: RequestUser) { return this.listings.remove(id, actor); }

@@ -20,7 +20,10 @@ export class UsersService {
 
   async create(dto: CreateUserDto, actor: RequestUser) {
     this.requireAdmin(actor);
-    try { return await this.prisma.user.create({ data: dto }); }
+    try { return await this.prisma.user.create({
+      data: dto,
+      select: { id: true, name: true, phone: true, role: true, createdAt: true },
+    }); }
     catch (error) { this.mapWriteError(error); }
   }
 
