@@ -20,6 +20,22 @@ NestJS REST and Socket.IO API with Prisma and PostgreSQL. The API contract and E
 
 The API listens on port 3000 with the `/api/v1` prefix. Signup and login are `POST /api/v1/auth/signup` and `POST /api/v1/auth/login`; login returns a bearer token. Send it as `Authorization: Bearer <accessToken>` to protected endpoints. Public signup supports buyers and farmers; it cannot create admins.
 
+## API documentation
+
+With the API running, open [Swagger UI](http://localhost:3000/docs) or download the OpenAPI document from [the JSON endpoint](http://localhost:3000/docs-json). Use the **Authorize** button in Swagger UI to enter a JWT bearer token.
+
+## Testing and linting
+
+Run these commands from `api/`:
+
+```sh
+npm test -- --runInBand       # unit tests
+npm run test:e2e              # HTTP E2E tests
+npm run lint                  # ESLint
+```
+
+The E2E tests create a Nest application and override Prisma with an isolated mock, so PostgreSQL is not required for the test suite.
+
 Helmet security headers are enabled. Login is limited to 10 requests per IP per 15 minutes. REST and Socket.IO CORS allow only `FRONTEND_ORIGIN` (defaults to `http://localhost:5173`); set it to the deployed frontend origin in production.
 
 Listings are available at `GET /api/v1/listings`; creating, updating, or deleting listings requires authentication. Buy request endpoints are under `/api/v1/buy-requests` and require authentication. See the API contract for the full endpoint list.

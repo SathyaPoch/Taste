@@ -1,7 +1,7 @@
 import { BadRequestException, ConflictException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
 import { BuyRequestStatus, ListingStatus, Prisma, UserRole } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
-import { RequestUser } from '../common/current-user';
+import type { RequestUser } from '../common/current-user';
 import { assertUuid } from '../common/uuid';
 import { CreateBuyRequestDto } from './dto/create-buy-request.dto';
 import { UpdateBuyRequestDto } from './dto/update-buy-request.dto';

@@ -1,7 +1,7 @@
 import { ConflictException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
 import { FarmerVerificationStatus, Prisma, UserRole } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
-import { RequestUser } from '../common/current-user';
+import type { RequestUser } from '../common/current-user';
 import { assertUuid } from '../common/uuid';
 import { CreateFarmerVerificationDto } from './dto/create-farmer-verification.dto';
 import { UpdateFarmerVerificationDto } from './dto/update-farmer-verification.dto';

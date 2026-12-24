@@ -1,5 +1,6 @@
 import { Body, Controller, Delete, Get, HttpCode, HttpStatus, Param, Patch, Post, Query, UseGuards } from '@nestjs/common';
-import { CurrentUser, RequestUser } from '../common/current-user';
+import { CurrentUser } from '../common/current-user';
+import type { RequestUser } from '../common/current-user';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
 import { BuyRequestsService } from './buy-requests.service';
 import { CreateBuyRequestDto } from './dto/create-buy-request.dto';

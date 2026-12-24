@@ -1,7 +1,7 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
 import { assertUuid } from '../common/uuid';
-import { RequestUser } from '../common/current-user';
+import type { RequestUser } from '../common/current-user';
 import { UpsertReviewDto } from './dto/upsert-review.dto';
 
 @Injectable()

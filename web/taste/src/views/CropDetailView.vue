@@ -2,7 +2,7 @@
 import { computed, onMounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { FontAwesomeIcon } from '@fortawesome/vue-fontawesome'
-import { faMagnifyingGlass, faSliders, faUser, faList, faMessage, faClockRotateLeft, faBookmark, faArrowRight, faArrowUp, faImage, faXmark } from '@fortawesome/free-solid-svg-icons'
+import { faMagnifyingGlass, faSliders, faUser, faList, faMessage, faClockRotateLeft, faBookmark, faArrowUp, faImage, faXmark } from '@fortawesome/free-solid-svg-icons'
 import { cropService, type Crop } from '../services/crops'
 import { getProfileAvatar } from '../services/profileAvatar'
 import { createBuyRequest } from '../services/buyRequests'

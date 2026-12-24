@@ -74,6 +74,22 @@ These credentials and the local database password are for development only. Use 
 
 ## Checks
 
-From `web/taste`, run `npm run test:unit -- --run` for unit tests or `npm run build` for type checking and a production build. The frontend lint script applies fixes (`npm run lint`); review the resulting changes before committing.
+Frontend checks from `web/taste`:
+
+```sh
+npm run test:unit -- --run
+npm run build
+npm run lint
+```
+
+API checks from `api`:
+
+```sh
+npm test -- --runInBand
+npm run test:e2e
+npm run lint
+```
+
+The E2E suite uses a mocked Prisma provider, so it does not require PostgreSQL. Swagger documentation is available at <http://localhost:3000/docs> while the API is running; the OpenAPI JSON is at <http://localhost:3000/docs-json>.
 
 For API setup and endpoint details, see [api/README.md](api/README.md). The Vue template notes in [web/taste/README.md](web/taste/README.md) cover frontend tooling and scripts.

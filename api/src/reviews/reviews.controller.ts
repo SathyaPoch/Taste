@@ -1,5 +1,6 @@
 import { Body, Controller, Get, Param, Post, UseGuards } from '@nestjs/common';
-import { CurrentUser, RequestUser } from '../common/current-user';
+import { CurrentUser } from '../common/current-user';
+import type { RequestUser } from '../common/current-user';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
 import { UpsertReviewDto } from './dto/upsert-review.dto';
 import { ReviewsService } from './reviews.service';

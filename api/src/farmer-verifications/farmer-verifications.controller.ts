@@ -1,5 +1,6 @@
 import { Body, Controller, Get, Param, Patch, Post, UseGuards } from '@nestjs/common';
-import { CurrentUser, RequestUser } from '../common/current-user';
+import { CurrentUser } from '../common/current-user';
+import type { RequestUser } from '../common/current-user';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
 import { CreateFarmerVerificationDto } from './dto/create-farmer-verification.dto';
 import { UpdateFarmerVerificationDto } from './dto/update-farmer-verification.dto';

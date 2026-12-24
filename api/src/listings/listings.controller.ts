@@ -1,7 +1,8 @@
 import { Body, Controller, Delete, Get, HttpCode, HttpStatus, Param, Patch, Post, Query, UseGuards } from '@nestjs/common';
 import { Type } from 'class-transformer';
 import { IsInt, IsOptional, IsString, Max, Min } from 'class-validator';
-import { CurrentUser, RequestUser } from '../common/current-user';
+import { CurrentUser } from '../common/current-user';
+import type { RequestUser } from '../common/current-user';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
 import { CreateListingDto } from './dto/create-listing.dto';
 import { UpdateListingDto } from './dto/update-listing.dto';

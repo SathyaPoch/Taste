@@ -19,7 +19,6 @@ const image = ref('')
 const fileInput = ref<HTMLInputElement | null>(null)
 const error = ref('')
 const isSubmitting = ref(false)
-type SavedListing = { id: string; name: string; image: string; variety?: string; status?: string; quantity?: number; location?: string; price?: number; description?: string }
 async function chooseImage(event: Event) {
   const file = (event.target as HTMLInputElement).files?.[0]
   if (!file) return
